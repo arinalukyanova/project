@@ -78,7 +78,7 @@ class GridNavigator:
         current = unit.position
         steps: list[PathStep] = []
         total_cost = 0
-        visited = {current}
+        visited: set[tuple[int, int]] = {(current.x, current.y)}
 
         for _ in range(max(1, self.battle_map.width * self.battle_map.height)):
             if current == goal:
@@ -86,7 +86,7 @@ class GridNavigator:
 
             candidates = [
                 nb for nb in current.neighbors()
-                if nb not in visited and self.is_tile_free_for_unit(nb, unit, all_objects)
+                if (nb.x, nb.y) not in visited and self.is_tile_free_for_unit(nb, unit, all_objects)
             ]
             if not candidates:
                 break
@@ -101,7 +101,7 @@ class GridNavigator:
 
             steps.append(PathStep(position=next_pos, step_cost=cost, terrain_type=t_type))
             total_cost += cost
-            visited.add(next_pos)
+            visited.add((next_pos.x, next_pos.y))
             current = next_pos
 
         reached = current == goal
@@ -128,37 +128,37 @@ class GridNavigator:
             msg = unit.move_to(step.position, tile)
             reports.append(msg)
         return reports
-    
-def first_step_position(self, unit: Unit, goal: Position, all_objects: list[GameObject] | None = None) -> Position:
+
+    def first_step_position(self, unit: Unit, goal: Position, all_objects: list[GameObject] | None = None) -> Position:
         plan = self.plan_maneuver(unit, goal, all_objects)
         if not plan.reachable or not plan.steps:
             return unit.position
         return plan.steps[0].position
 
-def remaining_steps_cost(self, plan: RoutePlan, from_index: int = 0) -> int:
-    return sum(step.step_cost for step in plan.steps[from_index:])
+    def remaining_steps_cost(self, plan: RoutePlan, from_index: int = 0) -> int:
+        return sum(step.step_cost for step in plan.steps[from_index:])
 
-def step_count(self, plan: RoutePlan) -> int:
+    def step_count(self, plan: RoutePlan) -> int:
         return len(plan.steps)
 
-def has_arrived(self, unit: Unit, goal: Position) -> bool:
-    return unit.position == goal
+    def has_arrived(self, unit: Unit, goal: Position) -> bool:
+        return unit.position == goal
 
-def can_reach_in_turn(self, unit: Unit, goal: Position, all_objects: list[GameObject] | None = None) -> bool:
-    plan = self.plan_maneuver(unit, goal, all_objects)
-    if not plan.reachable:
-        return False
-    return plan.total_cost <= unit.remaining_moves
+    def can_reach_in_turn(self, unit: Unit, goal: Position, all_objects: list[GameObject] | None = None) -> bool:
+        plan = self.plan_maneuver(unit, goal, all_objects)
+        if not plan.reachable:
+            return False
+        return plan.total_cost <= unit.remaining_moves
 
-def format_route_steps(self, plan: RoutePlan) -> list[str]:
-    if not plan.reachable:
-        return [plan.summary()]
-    lines = [step.describe() for step in plan.steps]
-    lines.append(f"Итого шагов: {len(plan.steps)}, стоимость: {plan.total_cost}")
-    return lines
+    def format_route_steps(self, plan: RoutePlan) -> list[str]:
+        if not plan.reachable:
+            return [plan.summary()]
+        lines = [step.describe() for step in plan.steps]
+        lines.append(f"Итого шагов: {len(plan.steps)}, стоимость: {plan.total_cost}")
+        return lines
 
-def estimate_turns_needed(self, unit: Unit, goal: Position, all_objects: list[GameObject] | None = None) -> int:
-    plan = self.plan_maneuver(unit, goal, all_objects)
-    if not plan.reachable or unit.move_points <= 0:
-        return -1
-    return max(1, (plan.total_cost + unit.move_points - 1) // unit.move_points)
+    def estimate_turns_needed(self, unit: Unit, goal: Position, all_objects: list[GameObject] | None = None) -> int:
+        plan = self.plan_maneuver(unit, goal, all_objects)
+        if not plan.reachable or unit.move_points <= 0:
+            return -1
+        return max(1, (plan.total_cost + unit.move_points - 1) // unit.move_points)

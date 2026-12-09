@@ -170,7 +170,7 @@ def test_bridge_views_across_devices():
 
 def test_strategies_and_order_chain():
     actor = Archer("a2", "Стрелок", "Лес", Position(0, 0))
-    weak = Archer("e1", "Слабый", "Враг", Position(2, 0))
+    weak = Archer("e1", "Слабый", "Враг", Position(5, 0))
     weak.stats.hp = 30
     strong = Knight("e2", "Сильный", "Враг", Position(1, 0))
 
