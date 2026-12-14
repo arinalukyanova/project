@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+
 from core.economy import TreasuryAccount
 from core.engine import TurnEngine
-from core.models import Position, Unit
+from core.models import Unit
 from patterns.behavioral import BattleStrategy, Order, build_default_order_chain
 from patterns.creational import ArmyBuilder, ForestFactionFactory, GameConfig, IronFactionFactory, MapBuilder
 from patterns.structural import ConsoleDevice, GameLogger, TurnReportView
-from storage.database import Product, PurchaseRecord, ShopRepository
+from storage.database import Category, Product, PurchaseRecord, ShopRepository
 
 
 @dataclass
@@ -17,16 +18,13 @@ class CampaignService:
     shop: ShopRepository
     logger: GameLogger
 
+    def _get_or_create_category(self, name: str, desc: str) -> Category:
+        return self.shop.get_category_by_name(name) or self.shop.create_category(name, desc)
+
     def seed_default_catalog(self) -> list[Product]:
-        weapons = self.shop.get_category_by_name("Оружие") or self.shop.create_category(
-            "Оружие", "Клинки, луки и древковое оружие"
-        )
-        armor = self.shop.get_category_by_name("Броня") or self.shop.create_category(
-            "Броня", "Щиты, латы и плащи"
-        )
-        potions = self.shop.get_category_by_name("Зелья") or self.shop.create_category(
-            "Зелья", "Эликсиры восстановления и силы"
-        )
+        weapons = self._get_or_create_category("Оружие", "Клинки, луки и древковое оружие")
+        armor = self._get_or_create_category("Броня", "Щиты, латы и плащи")
+        potions = self._get_or_create_category("Зелья", "Эликсиры восстановления и силы")
 
         existing = {p.name: p for p in self.shop.list_products()}
         items_spec = [
@@ -44,62 +42,40 @@ class CampaignService:
             else:
                 created.append(
                     self.shop.create_product(
-                        name=name,
-                        price=price,
-                        category_id=cat_id,
-                        stock=stock,
-                        atk_bonus=atk_b,
-                        def_bonus=def_b,
-                        hp_bonus=hp_b,
+                        name=name, price=price, category_id=cat_id, stock=stock,
+                        atk_bonus=atk_b, def_bonus=def_b, hp_bonus=hp_b,
                     )
                 )
         self.logger.log(f"Каталог магазина готов: {len(created)} позиций")
         return created
 
     def buy_item_for_unit(
-        self,
-        product_id: int,
-        unit: Unit,
-        treasury: TreasuryAccount,
+        self, product_id: int, unit: Unit, treasury: TreasuryAccount
     ) -> tuple[str, PurchaseRecord | None]:
         product = self.shop.get_product(product_id)
         if product is None:
-            msg = f"Товар #{product_id} не найден"
-            self.logger.warn(msg)
-            return msg, None
+            return self._warn(f"Товар #{product_id} не найден"), None
         if product.stock <= 0:
-            msg = f"Товара '{product.name}' нет в наличии"
-            self.logger.warn(msg)
-            return msg, None
+            return self._warn(f"Товара '{product.name}' нет в наличии"), None
         if not treasury.withdraw(product.price, note=f"Покупка '{product.name}' для {unit.name}"):
-            msg = f"Недостаточно золота у фракции '{treasury.owner}' для покупки '{product.name}' ({product.price})"
-            self.logger.warn(msg)
-            return msg, None
+            return self._warn(f"Недостаточно золота у фракции '{treasury.owner}' для покупки '{product.name}' ({product.price})"), None
         record = self.shop.record_purchase(
-            product_id=product.id,
-            buyer_faction=treasury.owner,
-            unit_name=unit.name,
-            quantity=1,
+            product_id=product.id, buyer_faction=treasury.owner, unit_name=unit.name, quantity=1
         )
         equip_msg = unit.equip_item(
-            item_name=product.name,
-            atk_bonus=product.atk_bonus,
-            def_bonus=product.def_bonus,
-            hp_bonus=product.hp_bonus,
+            item_name=product.name, atk_bonus=product.atk_bonus, def_bonus=product.def_bonus, hp_bonus=product.hp_bonus
         )
         self.logger.log(equip_msg)
         return equip_msg, record
 
-    def build_skirmish_scenario(self) -> dict[str, object]:
-        cfg = GameConfig()
-        cfg.configure(
-            turn_limit=15,
-            gold_per_turn=50,
-            starting_gold=300,
-            difficulty="standard",
-            map_size=(8, 8),
-        )
+    def _warn(self, msg: str) -> str:
+        self.logger.warn(msg)
+        return msg
 
+    def build_skirmish_scenario(self) -> dict[str, object]:
+        GameConfig().configure(
+            turn_limit=15, gold_per_turn=50, starting_gold=300, difficulty="standard", map_size=(8, 8)
+        )
         battle_map = (
             MapBuilder(8, 8)
             .add_forest_patch([(2, 2), (2, 3), (3, 2)])
@@ -107,12 +83,11 @@ class CampaignService:
             .add_obstacles([(3, 4), (3, 5)])
             .build()
         )
-
-        forest_factory = ForestFactionFactory()
-        iron_factory = IronFactionFactory()
+        forest_name = ForestFactionFactory().faction_name()
+        iron_name = IronFactionFactory().faction_name()
 
         forest_bundle = (
-            ArmyBuilder(forest_factory.faction_name())
+            ArmyBuilder(forest_name)
             .add_fort("Древний форт", 1, 1)
             .add_mine("Янтарная шахта", 0, 2, income_gold=45)
             .add_tower("Башня ветров", 2, 1, fire_power=18)
@@ -122,9 +97,8 @@ class CampaignService:
             .add_catapult("Корневой метатель", 0, 1)
             .build_bundle()
         )
-
         iron_bundle = (
-            ArmyBuilder(iron_factory.faction_name())
+            ArmyBuilder(iron_name)
             .add_fort("Цитадель стали", 6, 6)
             .add_mine("Рудный рудник", 7, 5, income_gold=50)
             .add_tower("Бастионная башня", 5, 6, fire_power=20)
@@ -134,18 +108,20 @@ class CampaignService:
             .add_catapult("Осадный требушет", 7, 6)
             .build_bundle()
         )
-
-        chain = build_default_order_chain()
-        order_msg = chain.handle(Order("combat", "Удержать лесной перевал"))
-        report_msg = TurnReportView(ConsoleDevice()).render("Сценарий пограничной стычки")
-
         return {
             "map": battle_map,
             "forest": forest_bundle,
             "iron": iron_bundle,
-            "order_msg": order_msg,
-            "report_msg": report_msg,
+            "order_msg": build_default_order_chain().handle(Order("combat", "Удержать лесной перевал")),
+            "report_msg": TurnReportView(ConsoleDevice()).render("Сценарий пограничной стычки"),
         }
+
+    def _run_faction_turn(self, engine: TurnEngine, faction: str, strategy: BattleStrategy) -> list[str]:
+        return [
+            *engine.start_faction_turn(faction),
+            *engine.support_phase(faction),
+            *engine.run_autonomous_step(faction, strategy),
+        ]
 
     def simulate_rounds(
         self,
@@ -158,16 +134,10 @@ class CampaignService:
         for _ in range(rounds):
             if engine.winner_by_survival() is not None:
                 break
-            timeline.extend(engine.start_faction_turn("Лес"))
-            timeline.extend(engine.support_phase("Лес"))
-            timeline.extend(engine.run_autonomous_step("Лес", forest_strategy))
-
+            timeline.extend(self._run_faction_turn(engine, "Лес", forest_strategy))
             if engine.winner_by_survival() is not None:
                 break
-            timeline.extend(engine.start_faction_turn("Железный союз"))
-            timeline.extend(engine.support_phase("Железный союз"))
-            timeline.extend(engine.run_autonomous_step("Железный союз", iron_strategy))
-
+            timeline.extend(self._run_faction_turn(engine, "Железный союз", iron_strategy))
             engine.finish_round()
         return timeline
 
@@ -176,7 +146,4 @@ class CampaignService:
         if chosen is None:
             return f"Стратегия '{strategy.name()}': цель не найдена"
         dist = actor.position.distance_to(chosen.position)
-        return (
-            f"Стратегия '{strategy.name()}' выбрала цель {chosen.name} "
-            f"(HP={chosen.stats.hp}, дистанция={dist})"
-        )
+        return f"Стратегия '{strategy.name()}' выбрала цель {chosen.name} (HP={chosen.stats.hp}, дистанция={dist})"

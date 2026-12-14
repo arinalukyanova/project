@@ -3,116 +3,71 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Iterator as PyIterator
 from dataclasses import dataclass, field
+
 from core.models import GameObject, Position, TerrainTile, Unit
+
+TilesMap = dict[tuple[int, int], TerrainTile] | None
 
 
 class BattleStrategy(ABC):
     """Strategy — выбор цели и тактика поведения юнита."""
 
     @abstractmethod
-    def choose_target(
-        self,
-        actor: Unit,
-        enemies: list[GameObject],
-        tiles: dict[tuple[int, int], TerrainTile] | None = None,
-    ) -> GameObject | None:
-        raise NotImplementedError
-
-    @abstractmethod
     def name(self) -> str:
         raise NotImplementedError
 
     @abstractmethod
-    def description(self) -> str:
+    def choose_target(self, actor: Unit, enemies: list[GameObject], tiles: TilesMap = None) -> GameObject | None:
         raise NotImplementedError
+
+    def _enemies(self, actor: Unit, enemies: list[GameObject], *, in_range: bool = False) -> list[GameObject]:
+        return [
+            e for e in enemies
+            if e.stats.is_alive() and e.owner != actor.owner and (not in_range or actor.can_attack(e))
+        ]
 
 
 class WeakestTargetStrategy(BattleStrategy):
     def name(self) -> str:
         return "Слабейшая цель"
 
-    def description(self) -> str:
-        return "Добивает врагов с наименьшим текущим запасом здоровья"
-
-    def choose_target(
-        self,
-        actor: Unit,
-        enemies: list[GameObject],
-        tiles: dict[tuple[int, int], TerrainTile] | None = None,
-    ) -> GameObject | None:
-        alive = [e for e in enemies if e.stats.is_alive() and e.owner != actor.owner]
-        if not alive:
-            return None
-        return min(alive, key=lambda e: (e.stats.hp, actor.position.distance_to(e.position)))
+    def choose_target(self, actor: Unit, enemies: list[GameObject], tiles: TilesMap = None) -> GameObject | None:
+        alive = self._enemies(actor, enemies)
+        return min(alive, key=lambda e: (e.stats.hp, actor.position.distance_to(e.position))) if alive else None
 
 
 class NearestTargetStrategy(BattleStrategy):
     def name(self) -> str:
         return "Ближайшая цель"
 
-    def description(self) -> str:
-        return "Выбирает ближайшего по манхэттенскому расстоянию противника"
-
-    def choose_target(
-        self,
-        actor: Unit,
-        enemies: list[GameObject],
-        tiles: dict[tuple[int, int], TerrainTile] | None = None,
-    ) -> GameObject | None:
-        alive = [e for e in enemies if e.stats.is_alive() and e.owner != actor.owner]
-        if not alive:
-            return None
-        return min(alive, key=lambda e: (actor.position.distance_to(e.position), e.stats.hp))
+    def choose_target(self, actor: Unit, enemies: list[GameObject], tiles: TilesMap = None) -> GameObject | None:
+        alive = self._enemies(actor, enemies)
+        return min(alive, key=lambda e: (actor.position.distance_to(e.position), e.stats.hp)) if alive else None
 
 
 class StrongestThreatStrategy(BattleStrategy):
     def name(self) -> str:
         return "Наибольшая угроза"
 
-    def description(self) -> str:
-        return "Фокусируется на самых опасных целях с высокой атакой"
-
-    def choose_target(
-        self,
-        actor: Unit,
-        enemies: list[GameObject],
-        tiles: dict[tuple[int, int], TerrainTile] | None = None,
-    ) -> GameObject | None:
-        alive = [e for e in enemies if e.stats.is_alive() and e.owner != actor.owner]
-        if not alive:
-            return None
-        return max(alive, key=lambda e: (e.stats.attack, -actor.position.distance_to(e.position)))
+    def choose_target(self, actor: Unit, enemies: list[GameObject], tiles: TilesMap = None) -> GameObject | None:
+        alive = self._enemies(actor, enemies)
+        return max(alive, key=lambda e: (e.stats.attack, -actor.position.distance_to(e.position))) if alive else None
 
 
 class DefensiveHoldStrategy(BattleStrategy):
     def name(self) -> str:
         return "Оборонительный рубеж"
 
-    def description(self) -> str:
-        return "Атакует только тех, кто уже вошёл в радиус поражения"
-
-    def choose_target(
-        self,
-        actor: Unit,
-        enemies: list[GameObject],
-        tiles: dict[tuple[int, int], TerrainTile] | None = None,
-    ) -> GameObject | None:
-        in_range = [
-            e
-            for e in enemies
-            if e.stats.is_alive() and e.owner != actor.owner and actor.can_attack(e)
-        ]
-        if not in_range:
-            return None
-        return min(in_range, key=lambda e: e.stats.hp)
+    def choose_target(self, actor: Unit, enemies: list[GameObject], tiles: TilesMap = None) -> GameObject | None:
+        in_range = self._enemies(actor, enemies, in_range=True)
+        return min(in_range, key=lambda e: e.stats.hp) if in_range else None
 
 
 class TacticianContext:
     """Контекст стратегии: применяет выбранную стратегию к юниту."""
 
     def __init__(self, strategy: BattleStrategy) -> None:
-        self._strategy = strategy
-        self.history: list[str] = []
+        self._strategy, self.history = strategy, []
 
     def set_strategy(self, strategy: BattleStrategy) -> None:
         self._strategy = strategy
@@ -120,48 +75,30 @@ class TacticianContext:
     def current_strategy_name(self) -> str:
         return self._strategy.name()
 
-    def execute_turn(
-        self,
-        actor: Unit,
-        enemies: list[GameObject],
-        tiles: dict[tuple[int, int], TerrainTile] | None = None,
-    ) -> str:
+    def execute_turn(self, actor: Unit, enemies: list[GameObject], tiles: TilesMap = None) -> str:
+        s_name = self._strategy.name()
         target = self._strategy.choose_target(actor, enemies, tiles)
         if target is None:
-            msg = f"{actor.name} [{self._strategy.name()}]: целей для действия нет"
-            self.history.append(msg)
-            return msg
-        tile = tiles.get((target.position.x, target.position.y)) if tiles else None
-        if actor.can_attack(target):
-            result = actor.attack_target(target, tile)
-            msg = f"[{self._strategy.name()}] {result}"
-            self.history.append(msg)
-            return msg
-        step_pos = self._step_toward(actor.position, target.position, tiles)
-        step_tile = tiles.get((step_pos.x, step_pos.y)) if tiles else None
-        move_msg = actor.move_to(step_pos, step_tile)
-        msg = f"[{self._strategy.name()}] {move_msg}"
+            msg = f"{actor.name} [{s_name}]: целей для действия нет"
+        elif actor.can_attack(target):
+            tile = tiles.get((target.position.x, target.position.y)) if tiles else None
+            msg = f"[{s_name}] {actor.attack_target(target, tile)}"
+        else:
+            step = self._step_toward(actor.position, target.position, tiles)
+            tile = tiles.get((step.x, step.y)) if tiles else None
+            msg = f"[{s_name}] {actor.move_to(step, tile)}"
         self.history.append(msg)
         return msg
 
-    def _step_toward(
-        self,
-        current: Position,
-        goal: Position,
-        tiles: dict[tuple[int, int], TerrainTile] | None = None,
-    ) -> Position:
-        dx = 1 if goal.x > current.x else -1 if goal.x < current.x else 0
-        dy = 1 if goal.y > current.y else -1 if goal.y < current.y else 0
-        candidates = [
-            Position(current.x + dx, current.y),
-            Position(current.x, current.y + dy),
-        ]
-        for cand in candidates:
-            if cand != current:
+    def _step_toward(self, cur: Position, goal: Position, tiles: TilesMap = None) -> Position:
+        dx = (1 if goal.x > cur.x else -1) if goal.x != cur.x else 0
+        dy = (1 if goal.y > cur.y else -1) if goal.y != cur.y else 0
+        for cand in (Position(cur.x + dx, cur.y), Position(cur.x, cur.y + dy)):
+            if cand != cur:
                 tile = tiles.get((cand.x, cand.y)) if tiles else None
                 if tile is None or not tile.is_blocked:
                     return cand
-        return current
+        return cur
 
 
 @dataclass
@@ -198,28 +135,31 @@ class ValidationOrderHandler(OrderHandler):
         return super().handle(order)
 
 
-class EconomyOrderHandler(OrderHandler):
+class KeywordOrderHandler(OrderHandler):
+    def __init__(self, kinds: tuple[str, ...], label: str, next_handler: OrderHandler | None = None) -> None:
+        super().__init__(next_handler)
+        self._kinds, self._label = kinds, label
+
     def handle(self, order: Order) -> str:
-        if order.kind in ("economy", "build", "mine", "shop", "repair"):
-            order.handled_by.append("EconomyOrderHandler")
-            return f"Экономика выполнила приказ [{order.kind}]: {order.payload}"
+        if order.kind in self._kinds:
+            order.handled_by.append(type(self).__name__)
+            return f"{self._label} выполнила приказ [{order.kind}]: {order.payload}"
         return super().handle(order)
 
 
-class CombatOrderHandler(OrderHandler):
-    def handle(self, order: Order) -> str:
-        if order.kind in ("combat", "attack", "defend", "patrol", "siege"):
-            order.handled_by.append("CombatOrderHandler")
-            return f"Армия выполнила приказ [{order.kind}]: {order.payload}"
-        return super().handle(order)
+class EconomyOrderHandler(KeywordOrderHandler):
+    def __init__(self, next_handler: OrderHandler | None = None) -> None:
+        super().__init__(("economy", "build", "mine", "shop", "repair"), "Экономика", next_handler)
 
 
-class DiplomacyOrderHandler(OrderHandler):
-    def handle(self, order: Order) -> str:
-        if order.kind in ("diplomacy", "trade", "alliance", "truce"):
-            order.handled_by.append("DiplomacyOrderHandler")
-            return f"Дипломатия выполнила приказ [{order.kind}]: {order.payload}"
-        return super().handle(order)
+class CombatOrderHandler(KeywordOrderHandler):
+    def __init__(self, next_handler: OrderHandler | None = None) -> None:
+        super().__init__(("combat", "attack", "defend", "patrol", "siege"), "Армия", next_handler)
+
+
+class DiplomacyOrderHandler(KeywordOrderHandler):
+    def __init__(self, next_handler: OrderHandler | None = None) -> None:
+        super().__init__(("diplomacy", "trade", "alliance", "truce"), "Дипломатия", next_handler)
 
 
 def build_default_order_chain() -> OrderHandler:
@@ -238,26 +178,18 @@ class SquadCollection:
         owner: str | None = None,
         require_attack: bool = False,
     ) -> None:
-        self._items = items
-        self._only_alive = only_alive
-        self._owner = owner
-        self._require_attack = require_attack
+        self._items, self._only_alive, self._owner, self._require_attack = items, only_alive, owner, require_attack
 
     def _filtered(self) -> list[GameObject]:
-        result: list[GameObject] = []
-        for item in self._items:
-            if self._only_alive and not item.stats.is_alive():
-                continue
-            if self._owner is not None and item.owner != self._owner:
-                continue
-            if self._require_attack and item.stats.attack <= 0:
-                continue
-            result.append(item)
-        return result
+        return [
+            i for i in self._items
+            if (not self._only_alive or i.stats.is_alive())
+            and (self._owner is None or i.owner == self._owner)
+            and (not self._require_attack or i.stats.attack > 0)
+        ]
 
     def __iter__(self) -> PyIterator[GameObject]:
-        for item in self._filtered():
-            yield item
+        yield from self._filtered()
 
     def __len__(self) -> int:
         return len(self._filtered())

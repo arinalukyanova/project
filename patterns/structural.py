@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
 
 
 class SecretVault(ABC):
@@ -18,54 +17,42 @@ class SecretVault(ABC):
 
 class RealVault(SecretVault):
     def __init__(self, initial_plan: str = "Секретный план осады восточных ворот") -> None:
-        self._plan = initial_plan
-        self._reads = 0
-        self._writes = 0
+        self._plan, self._reads, self._writes = initial_plan, 0, 0
 
     def read_plans(self) -> str:
         self._reads += 1
         return f"{self._plan} (чтение #{self._reads})"
 
     def write_plan(self, new_plan: str) -> str:
-        self._plan = new_plan
-        self._writes += 1
+        self._plan, self._writes = new_plan, self._writes + 1
         return f"План обновлён (правка #{self._writes}): {self._plan}"
 
 
 class VaultProxy(SecretVault):
     def __init__(self, has_access: bool, can_edit: bool = False, role: str = "разведчик") -> None:
-        self._real = RealVault()
-        self._has_access = has_access
-        self._can_edit = can_edit
-        self._role = role
+        self._real, self._has_access, self._can_edit, self._role = RealVault(), has_access, can_edit, role
         self.audit_log: list[str] = []
 
     def grant_access(self, can_edit: bool = False) -> None:
-        self._has_access = True
-        self._can_edit = can_edit
+        self._has_access, self._can_edit = True, can_edit
         self.audit_log.append(f"Выдан доступ роли '{self._role}' (редактирование={can_edit})")
 
     def revoke_access(self) -> None:
-        self._has_access = False
-        self._can_edit = False
+        self._has_access = self._can_edit = False
         self.audit_log.append(f"Доступ отозван у роли '{self._role}'")
 
     def read_plans(self) -> str:
         if not self._has_access:
-            entry = f"Отказ в чтении для роли '{self._role}'"
-            self.audit_log.append(entry)
+            self.audit_log.append(f"Отказ в чтении для роли '{self._role}'")
             return "Доступ запрещён"
-        entry = f"Чтение разрешено для роли '{self._role}'"
-        self.audit_log.append(entry)
+        self.audit_log.append(f"Чтение разрешено для роли '{self._role}'")
         return self._real.read_plans()
 
     def write_plan(self, new_plan: str) -> str:
-        if not self._has_access or not self._can_edit:
-            entry = f"Отказ в изменении плана для роли '{self._role}'"
-            self.audit_log.append(entry)
+        if not (self._has_access and self._can_edit):
+            self.audit_log.append(f"Отказ в изменении плана для роли '{self._role}'")
             return "Недостаточно прав для изменения плана"
-        entry = f"Изменение плана ролью '{self._role}'"
-        self.audit_log.append(entry)
+        self.audit_log.append(f"Изменение плана ролью '{self._role}'")
         return self._real.write_plan(new_plan)
 
 
@@ -75,15 +62,15 @@ class LegacyLogger:
     def __init__(self) -> None:
         self.history: list[str] = []
 
+    def _out(self, line: str) -> None:
+        self.history.append(line)
+        print(line)
+
     def write_line(self, text: str) -> None:
-        formatted = f"[LEGACY] {text}"
-        self.history.append(formatted)
-        print(formatted)
+        self._out(f"[LEGACY] {text}")
 
     def write_tagged(self, tag: str, text: str) -> None:
-        formatted = f"[LEGACY:{tag}] {text}"
-        self.history.append(formatted)
-        print(formatted)
+        self._out(f"[LEGACY:{tag}] {text}")
 
     def clear_history(self) -> None:
         self.history.clear()
@@ -144,18 +131,12 @@ class MarkdownDevice(RenderDevice):
         return f"- **{content}**"
 
 
-@dataclass
 class MatchSummaryData:
-    turn_number: int
-    active_faction: str
-    alive_units: int
-    gold: int
+    def __init__(self, turn_number: int, active_faction: str, alive_units: int, gold: int) -> None:
+        self.turn_number, self.active_faction, self.alive_units, self.gold = turn_number, active_faction, alive_units, gold
 
     def format_line(self) -> str:
-        return (
-            f"Ход {self.turn_number} | Фракция: {self.active_faction} | "
-            f"Живых юнитов: {self.alive_units} | Золото: {self.gold}"
-        )
+        return f"Ход {self.turn_number} | Фракция: {self.active_faction} | Живых юнитов: {self.alive_units} | Золото: {self.gold}"
 
 
 class ReportView(ABC):
@@ -180,8 +161,7 @@ class TurnReportView(ReportView):
 class EconomyReportView(ReportView):
     def __init__(self, device: RenderDevice, gold: int, income: int) -> None:
         super().__init__(device)
-        self.gold = gold
-        self.income = income
+        self.gold, self.income = gold, income
 
     def render(self, title: str) -> str:
         return self.device.show(f"{title}: казна {self.gold} золота, доход +{self.income}/ход")
