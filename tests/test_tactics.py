@@ -1,8 +1,13 @@
+from __future__ import annotations
+
+import pytest
+
 from core.models import Archer, BattleMap, Fort, Knight, Position
 from core.tactics import TacticalAdvisor
 
 
-def test_advisor_estimates_damage_and_ranks_targets():
+@pytest.mark.unit
+def test_advisor_estimates_damage_and_ranks_targets() -> None:
     bmap = BattleMap(6, 6)
     advisor = TacticalAdvisor(battle_map=bmap)
 
@@ -11,17 +16,18 @@ def test_advisor_estimates_damage_and_ranks_targets():
     weak_enemy.stats.hp = 15
     far_fort = Fort("f_far", "Дальний форт", "Враг", Position(5, 5))
 
-    dmg_to_knight = advisor.estimate_damage(archer, weak_enemy)
-    assert dmg_to_knight > 0
+    assert advisor.estimate_damage(archer, weak_enemy) > 0
 
     ranked = advisor.assess_targets(archer, [far_fort, weak_enemy])
     assert len(ranked) == 2
     assert ranked[0].target is weak_enemy
     assert ranked[0].can_eliminate is True
     assert advisor.best_target(archer, [far_fort, weak_enemy]) is weak_enemy
+    assert advisor.best_target(archer, []) is None
 
 
-def test_advisor_safest_neighbor_and_formation_report():
+@pytest.mark.unit
+def test_advisor_safest_neighbor_and_formation_report() -> None:
     bmap = BattleMap(5, 5)
     bmap.set_terrain(1, 2, "hill", move_cost=1, defense_bonus=6, is_blocked=False)
     advisor = TacticalAdvisor(battle_map=bmap)

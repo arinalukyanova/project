@@ -6,8 +6,6 @@ from typing import TypeVar
 from sqlalchemy import ForeignKey, Integer, String, create_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
-TModel = TypeVar("TModel", Category, Product, PurchaseRecord)
-
 
 class Base(DeclarativeBase):
     pass
@@ -47,6 +45,9 @@ class PurchaseRecord(Base):
     total_cost: Mapped[int] = mapped_column(Integer, nullable=False)
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), nullable=False)
     product: Mapped[Product] = relationship(back_populates="purchases")
+
+
+TModel = TypeVar("TModel", Category, Product, PurchaseRecord)
 
 
 class ShopRepository:
@@ -117,8 +118,13 @@ class ShopRepository:
         hp_bonus: int = 0,
     ) -> Product:
         prod = Product(
-            name=name, price=price, category_id=category_id, stock=stock,
-            atk_bonus=atk_bonus, def_bonus=def_bonus, hp_bonus=hp_bonus,
+            name=name,
+            price=price,
+            category_id=category_id,
+            stock=stock,
+            atk_bonus=atk_bonus,
+            def_bonus=def_bonus,
+            hp_bonus=hp_bonus,
         )
         return self._run(lambda s: self._save(s, prod))  # type: ignore[return-value]
 
@@ -167,8 +173,11 @@ class ShopRepository:
                 return None
             prod.stock -= quantity
             rec = PurchaseRecord(
-                buyer_faction=buyer_faction, unit_name=unit_name,
-                quantity=quantity, total_cost=prod.price * quantity, product_id=prod.id,
+                buyer_faction=buyer_faction,
+                unit_name=unit_name,
+                quantity=quantity,
+                total_cost=prod.price * quantity,
+                product_id=prod.id,
             )
             return self._save(s, rec)
 
@@ -176,7 +185,12 @@ class ShopRepository:
 
     def list_purchases_by_faction(self, faction_name: str) -> list[PurchaseRecord]:
         return self._run(  # type: ignore[return-value]
-            lambda s: list(s.query(PurchaseRecord).filter(PurchaseRecord.buyer_faction == faction_name).order_by(PurchaseRecord.id).all())
+            lambda s: list(
+                s.query(PurchaseRecord)
+                .filter(PurchaseRecord.buyer_faction == faction_name)
+                .order_by(PurchaseRecord.id)
+                .all()
+            )
         )
 
     def total_catalog_value(self) -> int:

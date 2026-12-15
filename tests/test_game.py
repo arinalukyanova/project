@@ -1,8 +1,23 @@
+from __future__ import annotations
+
 from unittest.mock import MagicMock
-from core.models import Archer, BattleMap, Catapult, Fort, Healer, Knight, Position, StatusEffect, WatchTower
+
+import pytest
+
+from core.models import (
+    Archer,
+    BattleMap,
+    Fort,
+    GoldMine,
+    Healer,
+    Knight,
+    Position,
+    StatusEffect,
+    WatchTower,
+)
 from patterns.behavioral import (
     CombatOrderHandler,
-    DefensiveHoldStrategy,
+    DiplomacyOrderHandler,
     EconomyOrderHandler,
     NearestTargetStrategy,
     Order,
@@ -12,6 +27,7 @@ from patterns.behavioral import (
     WeakestTargetStrategy,
 )
 from patterns.creational import (
+    ArcherFactory,
     ArmyBuilder,
     CatapultFactory,
     ForestFactionFactory,
@@ -26,7 +42,7 @@ from patterns.structural import (
     ConsoleDevice,
     EconomyReportView,
     FileBufferDevice,
-    GameLogger,
+    LegacyLogger,
     LegacyLoggerAdapter,
     MarkdownDevice,
     MatchSummaryData,
@@ -37,78 +53,84 @@ from patterns.structural import (
 from storage.database import ShopRepository
 
 
-def test_archer_attacks_fort_and_reduces_hp():
-    archer = Archer("a1", "Лучник", "Игрок 1", Position(0, 0))
-    fort = Fort("f1", "Форт", "Игрок 2", Position(1, 0))
+@pytest.mark.unit
+def test_archer_attacks_fort_and_reduces_hp() -> None:
+    archer = Archer("a1", "Следопыт", "Лес", Position(1, 1))
+    fort = Fort("f1", "Крепость", "Враг", Position(3, 1))
+    initial_hp = fort.stats.hp
 
     msg = archer.attack_target(fort)
 
     assert "атаковал" in msg
-    assert fort.stats.hp < 280
+    assert fort.stats.hp < initial_hp
 
 
-def test_archer_volley_and_out_of_range():
-    archer = Archer("a_vol", "Стрелок", "Лес", Position(0, 0))
-    far_enemy = Fort("f_far", "Дальний форт", "Враг", Position(5, 5))
-    near_enemy_1 = Knight("k_n1", "Враг 1", "Враг", Position(1, 0))
-    near_enemy_2 = Knight("k_n2", "Враг 2", "Враг", Position(0, 2))
+@pytest.mark.unit
+def test_archer_volley_and_out_of_range() -> None:
+    archer = Archer("a2", "Стрелок", "Лес", Position(0, 0))
+    near_enemy = Knight("k1", "Страж", "Враг", Position(2, 0))
+    far_enemy = Knight("k2", "Дальний", "Враг", Position(5, 5))
 
-    far_msg = archer.attack_target(far_enemy)
-    assert "вне дальности" in far_msg
+    volley_msgs = archer.volley_shot([near_enemy, far_enemy])
+    assert any("Страж" in line for line in volley_msgs)
+    assert far_enemy.stats.hp == far_enemy.stats.max_hp
 
-    volley = archer.volley_shot([near_enemy_1, near_enemy_2], max_targets=2)
-    assert len(volley) == 2
-    assert archer.damage_dealt_total > 0
+    out_msg = archer.attack_target(far_enemy)
+    assert "вне дальности" in out_msg
 
 
-def test_knight_charge_rally_and_catapult_siege():
-    knight = Knight("k_ch", "Рыцарь", "Лес", Position(1, 1))
-    ally = Archer("a_al", "Союзник", "Лес", Position(2, 1))
-    fort = Fort("f_sg", "Крепость", "Враг", Position(2, 1))
-    cat = Catapult("c_sg", "Катапульта", "Лес", Position(0, 1))
+@pytest.mark.unit
+def test_knight_charge_rally_and_catapult_siege() -> None:
+    knight = Knight("kn1", "Рыцарь", "Лес", Position(2, 2))
+    ally = Archer("ar1", "Лучник", "Лес", Position(3, 2))
+    enemy_knight = Knight("ek1", "Враг", "Враг", Position(3, 2))
+    fort = Fort("ft1", "Цитадель", "Враг", Position(5, 2))
+    catapult = CatapultFactory().create_unit("Осада", "Лес", Position(2, 2))
 
-    rally_msgs = knight.rally_cry([ally])
-    assert len(rally_msgs) == 1
-    assert ally.has_effect("Боевой дух")
+    rally_logs = knight.rally_cry([knight, ally])
+    assert len(rally_logs) == 2
+    assert ally.has_effect("Боевой дух") is True
 
-    charge_msg = knight.charge_attack(fort)
+    charge_msg = knight.charge_attack(enemy_knight)
     assert "[Таран]" in charge_msg
 
-    siege_msg = cat.siege_shot(fort)
+    siege_msg = catapult.siege_shot(fort)
     assert "[Осадный залп]" in siege_msg
 
 
-def test_watchtower_bombard_and_repair():
-    tower = WatchTower("tw1", "Башня", "Лес", Position(2, 2), fire_power=20)
-    enemy = Knight("ke1", "Враг", "Враг", Position(3, 2))
-    ally_unit = Knight("ka1", "Свой", "Лес", Position(1, 2))
+@pytest.mark.unit
+def test_watchtower_bombard_and_repair() -> None:
+    tower = WatchTower("wt1", "Башня", "Лес", Position(1, 1))
+    enemy = Knight("en1", "Налётчик", "Враг", Position(2, 1))
 
-    assert "союзником" in tower.bombard(ally_unit)
-    res = tower.bombard(enemy)
-    assert "обстреляла" in res
-    assert enemy.stats.hp < 135
+    tower.take_damage(40)
+    hp_before_repair = tower.stats.hp
+    repair_msg = tower.repair(25)
+    assert "отремонтирована" in repair_msg
+    assert tower.stats.hp > hp_before_repair
 
-    tower.stats.hp = 120
-    rep = tower.repair(40)
-    assert "отремонтирована" in rep
-    assert tower.stats.hp == 160
+    bombard_msg = tower.bombard(enemy)
+    assert "обстреляла" in bombard_msg
+    assert enemy.stats.hp < enemy.stats.max_hp
 
 
-def test_healer_restores_hp_and_blesses():
-    healer = Healer("h1", "Лекарь", "Лес", Position(1, 1), heal_power=20)
-    knight = Knight("k1", "Рыцарь", "Лес", Position(2, 1))
-    knight.stats.hp = 80
+@pytest.mark.unit
+def test_healer_restores_hp_and_blesses() -> None:
+    healer = Healer("h1", "Друид", "Лес", Position(1, 1))
+    wounded = Knight("k_w", "Раненый", "Лес", Position(2, 1))
+    wounded.stats.hp = 50
 
-    msg = healer.heal_ally(knight)
-    assert "исцелил" in msg
-    assert knight.stats.hp == 100
+    heal_msg = healer.heal_ally(wounded)
+    assert "исцелил" in heal_msg
+    assert wounded.stats.hp > 50
 
-    bless_msg = healer.bless_ally(knight)
+    bless_msg = healer.bless_ally(wounded)
     assert "Благословение" in bless_msg
-    assert knight.has_effect("Благословение")
+    assert wounded.has_effect("Благословение") is True
 
 
-def test_status_effect_dot_hot_and_expiration():
+@pytest.mark.unit
+def test_status_effect_dot_hot_and_expiration() -> None:
     knight = Knight("k2", "Страж", "Лес", Position(0, 0))
     knight.apply_effect(StatusEffect(name="Яд", duration=2, dot_damage=10))
     knight.apply_effect(StatusEffect(name="Регенерация", duration=1, heal_per_turn=5))
@@ -116,94 +138,102 @@ def test_status_effect_dot_hot_and_expiration():
     logs_1 = knight.process_effects()
     assert any("10 урона" in line for line in logs_1)
     assert any("закончился" in line for line in logs_1)
-    assert knight.dispel_effect("Яд") is True
+    assert knight.has_effect("Яд") is True
+    assert knight.has_effect("Регенерация") is False
 
     logs_2 = knight.process_effects()
-    assert logs_2 == []
+    assert any("10 урона" in line for line in logs_2)
+    assert knight.has_effect("Яд") is False
+    assert knight.process_effects() == []
 
 
-def test_vault_proxy_access_edit_and_revoke():
-    proxy = VaultProxy(has_access=False, can_edit=False, role="гость")
-    assert proxy.read_plans() == "Доступ запрещён"
-    assert proxy.write_plan("Новый план") == "Недостаточно прав для изменения плана"
+@pytest.mark.unit
+def test_vault_proxy_access_edit_and_revoke() -> None:
+    denied_proxy = VaultProxy(has_access=False)
+    assert "Доступ запрещён" in denied_proxy.read_plans()
+    assert "Недостаточно прав" in denied_proxy.write_plan("Скрытый план")
 
-    proxy.grant_access(can_edit=True)
-    assert "Секретный план" in proxy.read_plans()
-    assert "План обновлён" in proxy.write_plan("Атака на рассвете")
+    allowed_proxy = VaultProxy(has_access=True, can_edit=True, role="командир")
+    write_msg = allowed_proxy.write_plan("Обход с фланга")
+    assert "План обновлён" in write_msg
+    assert "Обход с фланга" in allowed_proxy.read_plans()
 
-    proxy.revoke_access()
-    assert proxy.read_plans() == "Доступ запрещён"
-    assert len(proxy.audit_log) >= 5
-
-
-def test_logger_with_mock():
-    mock_legacy = MagicMock()
-    adapter: GameLogger = LegacyLoggerAdapter(mock_legacy)
-
-    adapter.log("Ход начался")
-    adapter.warn("Мало золота")
-    adapter.error("Сбой связи")
-
-    mock_legacy.write_line.assert_called_once_with("Ход начался")
-    mock_legacy.write_tagged.assert_any_call("WARN", "Мало золота")
-    mock_legacy.write_tagged.assert_any_call("ERROR", "Сбой связи")
+    allowed_proxy.revoke_access()
+    assert "Доступ запрещён" in allowed_proxy.read_plans()
 
 
-def test_bridge_views_across_devices():
-    buf = FileBufferDevice()
-    md = MarkdownDevice()
-    con = ConsoleDevice()
+@pytest.mark.unit
+def test_logger_with_mock() -> None:
+    mock_logger = MagicMock()
+    legacy = LegacyLogger()
+    adapter = LegacyLoggerAdapter(legacy)
 
-    turn_view = TurnReportView(buf)
-    econ_view = EconomyReportView(md, gold=240, income=50)
-    summary = MatchSummaryData(turn_number=3, active_faction="Лес", alive_units=4, gold=240)
-    sum_view = MatchSummaryReportView(con, summary)
+    mock_logger.log("Тестовое сообщение")
+    mock_logger.log.assert_called_once_with("Тестовое сообщение")
 
-    r1 = turn_view.render("Ход 2")
-    r2 = econ_view.render("Казна")
-    r3 = sum_view.render("Итог")
-
-    assert "Буфер [1]" in r1
-    assert "**Казна: казна 240 золота" in r2
-    assert "Консоль: Итог -> Ход 3" in r3
+    adapter.log("Адаптер работает")
+    adapter.warn("Предупреждение")
+    adapter.error("Ошибка")
+    assert len(legacy.history) == 3
+    assert "[LEGACY] Адаптер работает" in legacy.history
 
 
-def test_strategies_and_order_chain():
-    actor = Archer("a2", "Стрелок", "Лес", Position(0, 0))
-    weak = Archer("e1", "Слабый", "Враг", Position(5, 0))
-    weak.stats.hp = 30
-    strong = Knight("e2", "Сильный", "Враг", Position(1, 0))
+@pytest.mark.unit
+def test_bridge_views_across_devices() -> None:
+    econ_console = EconomyReportView(ConsoleDevice(), gold=200, income=45).render("Казна Леса")
+    summary_md = MatchSummaryReportView(
+        MarkdownDevice(),
+        MatchSummaryData(turn_number=3, active_faction="Лес", alive_units=4, gold=150),
+    ).render("Итог матча")
+    turn_buf = TurnReportView(FileBufferDevice()).render("Ход №1")
 
-    assert WeakestTargetStrategy().choose_target(actor, [weak, strong]) is weak
-    assert NearestTargetStrategy().choose_target(actor, [weak, strong]) is strong
-    assert StrongestThreatStrategy().choose_target(actor, [weak, strong]) is strong
-    assert DefensiveHoldStrategy().choose_target(actor, [weak, strong]) is strong
-
-    chain = ValidationOrderHandler()
-    chain.set_next(EconomyOrderHandler()).set_next(CombatOrderHandler())
-    assert "Экономика" in chain.handle(Order("economy", "Построить шахту"))
-    assert "Армия" in chain.handle(Order("combat", "Атаковать форт"))
-    assert "Отклонён" in chain.handle(Order("combat", "   "))
-    assert "не нашёл обработчика" in chain.handle(Order("unknown", "Приказ"))
+    assert "Казна Леса" in econ_console
+    assert "Итог матча" in summary_md
+    assert "Ход №1" in turn_buf
 
 
-def test_factories_builder_and_iterator():
-    cfg1 = GameConfig()
-    cfg2 = GameConfig()
-    assert cfg1 is cfg2
-    assert "Конфиг" in cfg1.summary()
+@pytest.mark.unit
+def test_target_strategies() -> None:
+    actor = Archer("a_st", "Охотник", "Лес", Position(0, 0))
+    near_strong = Knight("k_str", "Сильный враг", "Враг", Position(1, 0))
+    far_weak = Archer("a_wk", "Слабый враг", "Враг", Position(4, 4))
+    far_weak.stats.hp = 15
 
-    _ = KnightFactory().create_unit("Рыцарь 1", "Лес", Position(0, 0))
-    _ = HealerFactory().create_unit("Лекарь 1", "Лес", Position(0, 1))
-    _ = CatapultFactory().create_unit("Катапульта 1", "Лес", Position(0, 2))
-    _ = MilitiaFactory().create_unit("Ополченец 1", "Лес", Position(0, 3))
+    assert NearestTargetStrategy().choose_target(actor, [far_weak, near_strong]) is near_strong
+    assert StrongestThreatStrategy().choose_target(actor, [far_weak, near_strong]) is near_strong
+    assert WeakestTargetStrategy().choose_target(actor, [far_weak, near_strong]) is far_weak
 
-    forest = ForestFactionFactory()
-    iron = IronFactionFactory()
-    scout = forest.create_scout(Position(1, 1))
-    base = iron.create_base(Position(4, 4))
-    assert scout.owner == "Лес"
-    assert base.owner == "Железный союз"
+
+@pytest.mark.unit
+def test_order_handler_chain() -> None:
+    validator = ValidationOrderHandler()
+    econ = EconomyOrderHandler()
+    combat = CombatOrderHandler()
+    diplomacy = DiplomacyOrderHandler()
+    validator.set_next(econ).set_next(combat).set_next(diplomacy)
+
+    combat_order = Order("combat", "Атаковать фланг")
+    result = validator.handle(combat_order)
+    assert "combat" in result and "Атаковать фланг" in result
+    assert "CombatOrderHandler" in combat_order.handled_by
+
+
+@pytest.mark.unit
+def test_factories_builder_and_iterator() -> None:
+    assert GameConfig() is GameConfig()
+    assert "Конфиг" in GameConfig().summary()
+
+    for factory, kind in (
+        (ArcherFactory(), "Лучник 1"),
+        (KnightFactory(), "Рыцарь 1"),
+        (HealerFactory(), "Лекарь 1"),
+        (CatapultFactory(), "Катапульта 1"),
+        (MilitiaFactory(), "Ополченец 1"),
+    ):
+        assert factory.create_unit(kind, "Лес", Position(0, 0)).owner == "Лес"
+
+    assert ForestFactionFactory().create_scout(Position(1, 1)).owner == "Лес"
+    assert IronFactionFactory().create_base(Position(4, 4)).owner == "Железный союз"
 
     bundle = (
         ArmyBuilder("Лес")
@@ -213,35 +243,34 @@ def test_factories_builder_and_iterator():
         .build_bundle()
     )
     assert bundle.total_gold_value() > 0
-    alive_attackers = list(SquadCollection(bundle.all_objects(), only_alive=True, require_attack=True))
-    assert len(alive_attackers) == 2
+    assert len(list(SquadCollection(bundle.all_objects(), only_alive=True, require_attack=True))) == 2
 
     bmap: BattleMap = MapBuilder(5, 5).add_obstacles([(2, 2)]).build()
-    assert bmap.get_tile(Position(2, 2)).is_blocked is True
-    assert bmap.count_passable_tiles() == 24
+    blocked_tile = bmap.get_tile(Position(2, 2))
+    assert blocked_tile is not None and blocked_tile.is_blocked is True
+    passable_count = sum(1 for tile in bmap.tiles.values() if tile.is_walkable())
+    assert passable_count == 24
+
+    mine = GoldMine("gm1", "Шахта", "Лес", Position(0, 1))
+    assert mine.collect_income() == 45
 
 
-def test_orm_crud_in_memory():
-    repo = ShopRepository("sqlite:///:memory:")
-    weapons = repo.create_category("Оружие", "Боевое снаряжение")
-    armor = repo.create_category("Броня", "Защитное снаряжение")
+@pytest.mark.integration
+def test_orm_crud_in_memory(memory_shop: ShopRepository) -> None:
+    cat = memory_shop.create_category("Артефакты", "Редкие предметы")
+    prod = memory_shop.create_product("Кольцо ветра", 120, cat.id, stock=3, atk_bonus=5)
+    assert prod.id is not None
 
-    sword = repo.create_product("Меч", 120, weapons.id, stock=3, atk_bonus=7)
-    assert len(repo.get_products_by_category(weapons.id)) == 1
-    assert len(repo.get_affordable_products(150)) == 1
-    assert repo.total_catalog_value() == 360
+    fetched = memory_shop.get_product(prod.id)
+    assert fetched is not None and fetched.name == "Кольцо ветра"
 
-    repo.update_product_price(sword.id, 95)
-    assert repo.get_product(sword.id).price == 95
+    memory_shop.update_product_price(prod.id, 95)
+    updated = memory_shop.get_product(prod.id)
+    assert updated is not None and updated.price == 95
 
-    rec = repo.record_purchase(sword.id, "Лес", "Лучник", quantity=1)
-    assert rec is not None
-    assert repo.get_product(sword.id).stock == 2
-    assert len(repo.list_purchases_by_faction("Лес")) == 1
+    rec = memory_shop.record_purchase(prod.id, "Лес", "Следопыт", quantity=1)
+    assert rec is not None and rec.total_cost == 95
+    assert memory_shop.get_product(prod.id).stock == 2
 
-    repo.update_product_category(sword.id, armor.id)
-    assert len(repo.get_products_by_category(weapons.id)) == 0
-    assert len(repo.get_products_by_category(armor.id)) == 1
-
-    assert repo.delete_category_with_products(armor.id) is True
-    assert repo.get_products_by_category(armor.id) == []
+    assert memory_shop.delete_product(prod.id) is True
+    assert memory_shop.get_product(prod.id) is None

@@ -136,7 +136,10 @@ class MatchSummaryData:
         self.turn_number, self.active_faction, self.alive_units, self.gold = turn_number, active_faction, alive_units, gold
 
     def format_line(self) -> str:
-        return f"Ход {self.turn_number} | Фракция: {self.active_faction} | Живых юнитов: {self.alive_units} | Золото: {self.gold}"
+        return (
+            f"Ход {self.turn_number} | Фракция: {self.active_faction} | "
+            f"Живых юнитов: {self.alive_units} | Золото: {self.gold}"
+        )
 
 
 class ReportView(ABC):
