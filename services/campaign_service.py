@@ -154,3 +154,24 @@ class CampaignService:
             "order_msg": order_msg,
             "step_logs": step_logs,
         }
+
+    def simulate_rounds(
+        self,
+        engine: TurnEngine,
+        rounds: int = 2,
+        forest_strategy=None,
+        iron_strategy=None,
+    ) -> list[str]:
+        default_strategy = NearestTargetStrategy()
+        strategies = {
+            "Лес": forest_strategy or default_strategy,
+            "Железный союз": iron_strategy or default_strategy,
+        }
+        timeline: list[str] = []
+        for round_idx in range(1, rounds + 1):
+            timeline.append(f"=== Раунд {round_idx} ===")
+            for faction, strategy in strategies.items():
+                timeline.append(engine.start_faction_turn(faction))
+                step_logs = engine.run_autonomous_step(faction, strategy)
+                timeline.extend(step_logs)
+        return timeline
